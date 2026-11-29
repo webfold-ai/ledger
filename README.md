@@ -63,3 +63,14 @@ If you need help, want to show us what you built or just hang out and chat about
 ## Contributing 🛠️
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md)
+
+---
+
+## Fork notice
+
+This repository is a fork of [formancehq/ledger](https://github.com/formancehq/ledger) (Formance Ledger). The README above is the upstream README, unchanged.
+
+- **Upstream:** formancehq/ledger. Copyright (c) 2021-present Formance Solutions.
+- **Licence:** MIT, as upstream. See `LICENSE`.
+- **What differs:** this fork's history shares no commit with upstream `main`, and a file-level diff against upstream `main` on 2026-11-29 showed thousands of changed files. So it is a different snapshot, and we did not work out which version it matches. The only change we know we made is one commit that adds `.github/workflows/upstream-security-sync.yml`. That workflow opens a tracking issue when upstream `main` has commits this fork lacks, and flags any whose message mentions security, CVE or vulnerability. It never merges anything.
+- **Where to report problems:** for the ledger itself, report to the upstream project. Do not assume this fork has received upstream security fixes.
