@@ -4,7 +4,7 @@
 # (webfold-saas-api deploy/stack/openmeter): one source of truth per stack, no shared path or symlink across repositories; see README.
 #
 #   parity.sh            check: exit 0 only if every difference between the two environments is in parity.allow
-#   parity.sh selftest   a positive control (must pass) and four negative controls (each injected drift must FAIL)
+#   parity.sh selftest   a positive control (must pass) and seven negative controls, each with its expected message (each injected drift must FAIL)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 COMPOSE=${COMPOSE:-docker compose}
@@ -30,14 +30,25 @@ render() {
 
 static_checks() { # <deploy dir>: things that must hold in the committed files themselves
   local d=$1 bad=0
-  # every image is a registry digest pin (image@sha256:...) or the locally built image's ID (image: sha256:<id>)
+  # every image is a registry digest pin (image@sha256:...) or the locally built image config digest (image: sha256:<digest>)
   if grep -nE '^\s*image:' "$d/compose.yaml" | grep -vE '@sha256:[0-9a-f]{64}|image: sha256:[0-9a-f]{64}' > /dev/null; then
-    echo "FAIL image without a digest or image-ID pin:"; grep -nE '^\s*image:' "$d/compose.yaml" | grep -vE '@sha256:[0-9a-f]{64}|image: sha256:[0-9a-f]{64}'; bad=1
+    echo "FAIL image without a digest or config-digest pin:"; grep -nE '^\s*image:' "$d/compose.yaml" | grep -vE '@sha256:[0-9a-f]{64}|image: sha256:[0-9a-f]{64}'; bad=1
   fi
   if grep -nEi ':latest|10\.0\.103\.|10\.0\.63\.|pty[k]tos|metero[i]d' "$d/compose.yaml" "$d"/templates/* > /dev/null; then
     echo "FAIL floating tag, hard-coded lab address or retired name in the stack files:"
     grep -nEi ':latest|10\.0\.103\.|10\.0\.63\.|pty[k]tos|metero[i]d' "$d/compose.yaml" "$d"/templates/*; bad=1
   fi
+  # the vars files are the declared place for addresses, but only under allow-listed names: an address in any other variable is drift in disguise
+  local f l n
+  for f in "$d"/envs/*.vars; do
+    while IFS= read -r l; do
+      case "$l" in ''|'#'*) continue;; esac
+      n=${l%%=*}
+      if printf '%s' "${l#*=}" | grep -qE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' && ! grep -q "^${n}=" "$d/parity.allow"; then
+        echo "FAIL address in a variable that is not allow-listed: $f: $n"; bad=1
+      fi
+    done < "$f"
+  done
   return $bad
 }
 

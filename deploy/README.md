@@ -24,6 +24,12 @@ this fork's default branch (the 3.x line) is a decision with a data migration, n
 `Version: v2.4.12  Commit: f43a7078e7e1b9f6a354307ef994431593bf57e0` (and `/_info` after bring-up); the image config digest
 (`sha256:5bc240aee166a43b1ade35fa182d50df079e2b75d560ad3906ab65196fc6210d` for this build) is a config digest, not a registry digest (and not "the image ID").
 
+**What the config-digest pin does and does not prove (measured).** It identifies **one built artefact**, not a recipe. The image config embeds a creation time, so two builds of the same
+commit differ: a second `docker build --no-cache` of `f43a7078` on the same box (2026-12-05, about 26 minutes after the first) produced config digest
+`sha256:8c3e877b00242304217317e8394e4e0d0ca1ff57272d0c2643d7415d84067486`, not `sha256:5bc240ae...`. **Rebuild reproducibility is therefore NOT verified (measured: it does not hold bit-for-bit).**
+A rebuild needs a re-pin and a fresh parity run; the digest also resolves only where the image was loaded (classic store after `docker load`), never from a registry. The reproducible evidence is
+the binary's own `Version`/`Commit` report and `/_info`, not the digest.
+
 ## Source of truth and parity (zero drift)
 
 * docker compose for both environments (k8s is not a target today). `compose.yaml` is the single stack; `envs/staging.vars` and
@@ -40,8 +46,15 @@ this fork's default branch (the 3.x line) is a decision with a data migration, n
 
 ## Network (INTERIM, moves to VLAN 747)
 
-`create-guest.sh <guest vars>` creates the Proxmox LXC (cpulimit, cpuunits and memory are mandatory and always passed; `cpuunits 20` is the standing
-rule). `guest/interim.vars` is the lab net (bridge `vmbr0`); `guest/target.vars` is the destination (the VLAN-aware bridge on mini2, tag 747,
+**CT 601 runs staging; production is declared and render-verified only, and gets its own guest when a production host exists.** `guest/target.vars` is the
+*destination attachment* of this one guest definition (vmid 601, `wf-formance`): staging and production cannot both run on it, and production will use a separate
+guest definition when it is opened, not this one (parity is a render claim, not a deployment claim).
+
+`create-guest.sh <guest vars>` creates the Proxmox LXC. The guest rule is **enforced in the script, not remembered**: cpulimit, cpuunits and memory are mandatory and
+always passed, and `cpuunits` must be **20** unless `GUEST_CPUUNITS_OVERRIDE_REASON` names why not (`create-guest.sh --selftest` proves it refuses cpuunits 50 and a
+missing cpulimit and accepts the real vars; `GUEST_DRY_RUN=1` validates a declaration without Proxmox). The OpenMeter and ai-gateway stacks in `webfold-saas-api` carry
+the same enforcement in their own copies of the script: **duplicated rather than shared, on purpose**, because each repository is its own source of truth and a shared path
+across repositories would be a hidden dependency; if the rule changes, change all three. `guest/interim.vars` is the lab net (bridge `vmbr0`); `guest/target.vars` is the destination (the VLAN-aware bridge on mini2, tag 747,
 `10.7.47.0/24`); they differ in `GUEST_NET0` only, and the compose stack never changes. The router has no 747 gateway yet (owner-side) and the
 bridge still carries the retired name (renaming it is a mini2 network change, an owner action): follow-ups.
 
@@ -71,6 +84,15 @@ Read from the running containers (`docker exec <c> id`) and the image config, no
 
 A non-root consumer cannot read a 0600 root file: the first bring-up mounted the 0600 root `postgres.pass` into the ledger, which got an empty password
 (`password authentication failed for user ledger`). The fix is the 0400 uid-10001 `postgres-uri`. If an image's user changes, re-own the rendered file for it.
+
+## Judgements recorded
+
+* **Postgres auth:** `md5` host authentication and `sslmode=disable`, on an internal-only network (the `data` network is `internal: true`, nothing but the token-gated proxy is published).
+  That is a deliberate interim judgement for the lab net and is revisited with the 747 network.
+* **Where addresses live:** the vars files are the declared place for addresses, but only under allow-listed names: `parity.sh` fails on an address in any other variable, and on a floating tag,
+  a hard-coded lab address or a retired name in the compose file and templates.
+* **Build differences from the upstream Earthfile:** the same `cmd.Version` and `cmd.Commit` ldflags; `cmd.BuildDate=0` (not the build time), `-s -w` (strip), `-trimpath` and `CGO_ENABLED=0` are ours.
+  The Dockerfile's first line is the syntax directive.
 
 ## Secrets handling
 

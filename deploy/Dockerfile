@@ -1,6 +1,6 @@
+# syntax=docker/dockerfile:1
 # Build context = the fork source AT THE RELEASE COMMIT (deploy/build.sh arranges that with `git archive`); this Dockerfile lives under
 # deploy/ and is passed with -f. Base images are pinned by registry index digest.
-# syntax=docker/dockerfile:1
 FROM docker.io/library/golang:1.25-alpine@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59 AS build
 ARG LEDGER_VERSION
 ARG LEDGER_COMMIT
