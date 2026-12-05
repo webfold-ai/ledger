@@ -56,9 +56,11 @@ ledger operation (read, write, create ledgers); there is no per-consumer scoping
 
 ## Secrets handling
 
-Slots (`postgres.pass`, `proxy.token`) are minted by `init-slots.sh` (0600, no value printed). The Postgres URI is built inside the container from the
-slot and exported as an environment variable (`POSTGRES_URI`), never an argument; the proxy config is rendered with `umask 077`, 0600, by 0600 `sed -f`
-scripts written with the `printf` builtin, so no secret is on any command line. The consumers (nginx master) run as uid 0 in their containers.
+Slots (`postgres.pass`, `proxy.token`) are minted by `init-slots.sh` (0600, no value printed). The `render` service writes (with `umask 077`, by 0600
+`sed -f` scripts and the shell's `printf` builtin, so no secret is on any command line) the proxy config (0600 root: the nginx master runs as uid 0) and
+`postgres-uri` (**0400 owned by uid 10001**, the ledger image's `USER`, which is why the 0600 root slot itself cannot be mounted into the ledger). The
+ledger and worker read that file and export `POSTGRES_URI` as an environment variable, never an argument. A first attempt that mounted the 0600 root slot
+failed exactly that way (empty password, `password authentication failed`) and is the reason for this arrangement.
 
 ## Bring-up
 

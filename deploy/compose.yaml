@@ -36,11 +36,16 @@ services:
         set -eu
         umask 077
         KEY=$$(cat /run/secrets/proxy.token)
-        [ -n "$$KEY" ]
+        PG=$$(cat /run/secrets/postgres.pass)
+        [ -n "$$KEY" ] && [ -n "$$PG" ]
         # No secret on any command line: the substitution is a 0600 sed script written by the shell's printf builtin.
         printf 's|@PROXY_TOKEN@|%s|g\n' "$$KEY" > /tmp/proxy.sed
         sed -f /tmp/proxy.sed /templates/proxy.conf > /rendered/proxy.conf
         rm -f /tmp/proxy.sed
+        # The Postgres URI for the ledger and worker, which run as uid 10001 (the image's USER): a 0400 file owned by that uid.
+        printf 'postgresql://ledger:%s@postgres/ledger?sslmode=disable' "$$PG" > /rendered/postgres-uri
+        chown 10001:10001 /rendered/postgres-uri
+        chmod 0400 /rendered/postgres-uri
         # 0600 root: the proxy (nginx master) runs as uid 0 in its container.
         chmod 0600 /rendered/proxy.conf
     mem_limit: ${RENDER_MEM}
@@ -71,14 +76,15 @@ services:
     entrypoint:
       - sh
       - -c
-      - export POSTGRES_URI="postgresql://ledger:$$(cat /run/secrets/postgres.pass)@postgres/ledger?sslmode=disable"; exec /usr/bin/ledger serve
+      - export POSTGRES_URI="$$(cat /rendered/postgres-uri)"; exec /usr/bin/ledger serve
     environment:
       BIND: 0.0.0.0:3068
       AUTO_UPGRADE: "true"
       POSTGRES_MAX_OPEN_CONNS: "10"
     volumes:
-      - ${SECRETS_DIR}/postgres.pass:/run/secrets/postgres.pass:ro
+      - rendered:/rendered:ro
     depends_on:
+      render: {condition: service_completed_successfully}
       postgres: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3068/_info"]
@@ -92,11 +98,11 @@ services:
     entrypoint:
       - sh
       - -c
-      - export POSTGRES_URI="postgresql://ledger:$$(cat /run/secrets/postgres.pass)@postgres/ledger?sslmode=disable"; exec /usr/bin/ledger worker
+      - export POSTGRES_URI="$$(cat /rendered/postgres-uri)"; exec /usr/bin/ledger worker
     environment:
       POSTGRES_MAX_OPEN_CONNS: "5"
     volumes:
-      - ${SECRETS_DIR}/postgres.pass:/run/secrets/postgres.pass:ro
+      - rendered:/rendered:ro
     depends_on:
       ledger: {condition: service_healthy}
     healthcheck:
