@@ -12,13 +12,13 @@ It is Webfold's own: no `tc-` (Tas Cloud) service, data, key or network is invol
 * `deploy/Dockerfile`: `golang:1.25-alpine` (digest-pinned) builder with the upstream Earthfile's ldflags (`cmd.Version`, `cmd.BuildDate`,
   `cmd.Commit`) -> static binary -> `alpine:3.22` (digest-pinned) runtime, uid 10001. The binary reports `Version: v2.4.12 Commit: f43a7078...`.
 * **Delivery limit.** There is no registry. The image reaches each guest by `docker save | gzip | docker load`, so each guest holds a loaded
-  **image ID**, not a registry digest. The compose file pins that **image ID** (`image: sha256:<id>`); it is never called a digest. A registry
+  **image ID** (the image *config* digest, which every docker store shows the same; the box's containerd-backed store reports a different manifest-list value as `.Id`), not a registry digest. The compose file pins that **image ID** (`image: sha256:<id>`); it is never called a digest. A registry
   (follow-up) is what turns the ID into a portable digest. Record the built commit and the loaded ID per guest (the build output prints both).
 
 **Provenance is a decision.** We deliberately build the 2.4.x **tag** to match the Formance Ledger 2.4.12 the box dev stack already runs. Moving to
 this fork's default branch (the 3.x line) is a decision with a data migration, not a pull. Proof of what is deployed is the binary's own report:
 `Version: v2.4.12  Commit: f43a7078e7e1b9f6a354307ef994431593bf57e0` (and `/_info` after bring-up); the loaded image ID
-(`sha256:2191c857359f708baa35efce7b8967e90b6e6ba0b0914e4efd188209e9291748` for this build) is an ID and never a digest.
+(`sha256:5bc240aee166a43b1ade35fa182d50df079e2b75d560ad3906ab65196fc6210d` for this build) is an ID and never a digest.
 
 ## Source of truth and parity (zero drift)
 

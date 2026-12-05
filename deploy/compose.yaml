@@ -17,7 +17,7 @@ x-defaults: &defaults
 
 x-ledger: &ledger
   <<: *defaults
-  image: sha256:2191c857359f708baa35efce7b8967e90b6e6ba0b0914e4efd188209e9291748
+  image: sha256:5bc240aee166a43b1ade35fa182d50df079e2b75d560ad3906ab65196fc6210d
   networks: [data]
 
 services:
