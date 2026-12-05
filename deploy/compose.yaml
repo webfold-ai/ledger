@@ -1,0 +1,136 @@
+# Webfold ledger stack (Formance Ledger built FROM THIS FORK at the commit that carries v2.4.12): ONE compose file for staging
+# and production. Environments differ only in the declared values of envs/<env>.vars; `parity.sh` renders both and fails on any other
+# difference. Source of truth = docker compose (k8s is not a target today). INTERIM - moves to VLAN 747: the guest's network is a
+# Proxmox setting (guest/*.vars NET0), never part of this file. No data path to any tc- (Tas Cloud) service.
+# Third-party images are pinned by registry index DIGEST. The ledger image is BUILT from this fork (deploy/Dockerfile, deploy/build.sh)
+# and delivered by `docker save | gzip | docker load` (no registry exists): it is pinned by its loaded IMAGE ID, which is NOT a registry
+# digest and is never called one; a registry (follow-up) is what turns the ID into a portable digest.
+# Secrets are never in this file or in a vars file: the slot FILES under ${SECRETS_DIR} (minted by init-slots.sh).
+name: wf-ledger
+
+x-defaults: &defaults
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+x-ledger: &ledger
+  <<: *defaults
+  image: sha256:2191c857359f708baa35efce7b8967e90b6e6ba0b0914e4efd188209e9291748
+  networks: [data]
+
+services:
+  render:
+    <<: *defaults
+    restart: "no"
+    image: docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+    volumes:
+      - ./templates:/templates:ro
+      - rendered:/rendered
+      - ${SECRETS_DIR}:/run/secrets:ro
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        KEY=$$(cat /run/secrets/proxy.token)
+        [ -n "$$KEY" ]
+        # No secret on any command line: the substitution is a 0600 sed script written by the shell's printf builtin.
+        printf 's|@PROXY_TOKEN@|%s|g\n' "$$KEY" > /tmp/proxy.sed
+        sed -f /tmp/proxy.sed /templates/proxy.conf > /rendered/proxy.conf
+        rm -f /tmp/proxy.sed
+        # 0600 root: the proxy (nginx master) runs as uid 0 in its container.
+        chmod 0600 /rendered/proxy.conf
+    mem_limit: ${RENDER_MEM}
+    networks: [data]
+
+  postgres:
+    <<: *defaults
+    image: docker.io/library/postgres:16.15-alpine3.23@sha256:8dc5ce2495b2aeafbf033e4be590764f611248e9eb8495b5202170a6afcb64a4
+    environment:
+      POSTGRES_USER: ledger
+      POSTGRES_DB: ledger
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres.pass
+      POSTGRES_HOST_AUTH_METHOD: md5
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ${SECRETS_DIR}/postgres.pass:/run/secrets/postgres.pass:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-d", "ledger", "-U", "ledger"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    mem_limit: ${PG_MEM}
+    networks: [data]
+
+  ledger:
+    <<: *ledger
+    # The Postgres URI is built from the slot at start; the password never appears in an env file or this file.
+    entrypoint:
+      - sh
+      - -c
+      - export POSTGRES_URI="postgresql://ledger:$$(cat /run/secrets/postgres.pass)@postgres/ledger?sslmode=disable"; exec /usr/bin/ledger serve
+    environment:
+      BIND: 0.0.0.0:3068
+      AUTO_UPGRADE: "true"
+      POSTGRES_MAX_OPEN_CONNS: "10"
+    volumes:
+      - ${SECRETS_DIR}/postgres.pass:/run/secrets/postgres.pass:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3068/_info"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    mem_limit: ${LEDGER_MEM}
+
+  worker:
+    <<: *ledger
+    entrypoint:
+      - sh
+      - -c
+      - export POSTGRES_URI="postgresql://ledger:$$(cat /run/secrets/postgres.pass)@postgres/ledger?sslmode=disable"; exec /usr/bin/ledger worker
+    environment:
+      POSTGRES_MAX_OPEN_CONNS: "5"
+    volumes:
+      - ${SECRETS_DIR}/postgres.pass:/run/secrets/postgres.pass:ro
+    depends_on:
+      ledger: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "pidof ledger > /dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    mem_limit: ${WORKER_MEM}
+
+  # The standalone Ledger has no authentication. The token-gated proxy is the only published port; the ledger is on an internal network.
+  proxy:
+    <<: *defaults
+    image: docker.io/library/nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    command: ["sh", "-c", "cp /rendered/proxy.conf /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]
+    volumes:
+      - rendered:/rendered:ro
+    ports: ["${PROXY_PUBLISH}:8080"]
+    depends_on:
+      render: {condition: service_completed_successfully}
+      ledger: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    labels:
+      wf.endpoint: ${PUBLIC_ENDPOINT}
+    mem_limit: ${PROXY_MEM}
+    networks: [data, front]
+
+volumes:
+  rendered: {}
+  pgdata: {}
+
+networks:
+  data: {internal: true}
+  front: {}
