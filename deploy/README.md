@@ -102,6 +102,12 @@ Slots (`postgres.pass`, `proxy.token`) are minted by `init-slots.sh` (0600, no v
 ledger and worker read that file and export `POSTGRES_URI` as an environment variable, never an argument. A first attempt that mounted the 0600 root slot
 failed exactly that way (empty password, `password authentication failed`) and is the reason for this arrangement.
 
+**Rule: any credential handed to a subprocess goes via stdin or a file (`curl -K -`, `-H @file`), never on an argv.** Argv is readable by every local user through
+`/proc/<pid>/cmdline` while the process runs. A credential that is interpolated into text another tool parses (a curl config read with `-K -`, a `sed` program, a config
+file) is CODE for that tool: check its shape first (the slots here are minted lowercase hex) and refuse anything else, rather than escaping. The tripwire is
+`deploy/push-scope.sh --lint` in `webfold-ai/webfold-saas-api` (best-effort: the rule is the rule); a lint over this repository was clean at `0f894e315`. See the
+OpenMeter stack's README in that repository for the worked example and the exposure that motivated it (a key on a curl command line).
+
 ## Bring-up
 
 ```sh
