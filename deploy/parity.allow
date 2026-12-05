@@ -1,0 +1,12 @@
+# The ONLY variables whose values may differ between staging and production: NAME=SENTINEL, one per line. parity.sh renders
+# both environments with each of these set to its sentinel (so the declared difference cancels) and every other variable
+# taken from the environment's own file; the two renders must then be IDENTICAL. Anything else that differs (image, service set,
+# variable names, healthcheck, command, mounts) fails.
+PUBLIC_ENDPOINT=http://sentinel.invalid:1
+PROXY_PUBLISH=127.9.9.9:19999
+SECRETS_DIR=/sentinel/secrets
+PG_MEM=1001m
+LEDGER_MEM=1002m
+WORKER_MEM=1003m
+PROXY_MEM=1004m
+RENDER_MEM=1005m
