@@ -100,6 +100,13 @@ selftest() {
   sed -i 's#exec /usr/bin/ledger worker#exec /usr/bin/ledger worker --debug#' "$t/compose.production.yaml"; drift "a command changed" "differ outside the allow-list"
   sed -i '0,/rendered:\/rendered:ro/s//rendered:\/rendered/' "$t/compose.production.yaml";       drift "a mount changed (read-only dropped)" "differ outside the allow-list"
   sed -i 's/AUTO_UPGRADE: "true"/AUTO_UPGRADE: "false"/' "$t/compose.production.yaml";           drift "an environment value changed" "differ outside the allow-list"
+  # the static address rule: an address in a variable that is NOT allow-listed must fail static_checks with its message (scratch copy of the stack, then discarded)
+  cp -r "$here" "$t/stack"
+  if static_checks "$t/stack" > /dev/null 2>&1; then :; else echo "SELFTEST FAIL: static_checks fails on the unmodified copy"; rc=1; fi
+  printf 'NOT_ALLOW_LISTED=10.0.103.99\n' >> "$t/stack/envs/staging.vars"
+  if static_checks "$t/stack" > "$t/out" 2>&1; then echo "SELFTEST FAIL: an address in a non-allow-listed variable was NOT detected"; rc=1
+  elif grep -qF 'address in a variable that is not allow-listed' "$t/out"; then echo "negative control ok (failed as it must, with 'address in a variable that is not allow-listed'): a non-allow-listed address in staging.vars"
+  else echo "SELFTEST FAIL: the address control failed with the wrong message"; sed -n 1,4p "$t/out"; rc=1; fi
   return $rc
 }
 

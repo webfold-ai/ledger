@@ -2,12 +2,15 @@
 # Create the Proxmox LXC guest for this stack from a declared parameter file, so it is reproducible, not hand-built. Run on
 # the Proxmox host (root). The guest rule is ENFORCED here, not remembered: cpulimit, cpuunits and memory are mandatory, and cpuunits MUST be 20
 # (the standing rule for new guests; cgroup v2's default weight is 100) unless GUEST_CPUUNITS_OVERRIDE_REASON names why not.
-# The same rule is enforced, as its own copy of this file, in the OpenMeter and ai-gateway stacks of webfold-saas-api (deploy/stack/*/create-guest.sh):
+# The same rule is enforced, as its own copy of this file, in the other stacks (webfold-saas-api deploy/stack/openmeter and deploy/stack/ai-gateway, the ledger fork deploy/):
 # copied, not shared, because each repository is its own source of truth; if the rule changes, change all three.
 # usage: create-guest.sh guest/interim.vars        (or guest/target.vars once the 747 gateway exists)
-#        create-guest.sh --selftest                 (no Proxmox needed: proves the enforcement refuses and accepts what it must)
+#        create-guest.sh --selftest                 (no Proxmox needed: asserts the EXPECTED refusal messages, and that the selftest itself goes red when they change)
 #        GUEST_DRY_RUN=1 create-guest.sh <vars>     (validate the declaration only)
 set -euo pipefail
+
+MSG_UNITS='the standing rule is 20'
+MSG_MISSING='is not declared'
 
 validate() { # <vars file>: prints REFUSED and returns 2 on a bad declaration
   ( set -a; . "$1"; set +a
@@ -20,14 +23,29 @@ validate() { # <vars file>: prints REFUSED and returns 2 on a bad declaration
 }
 
 if [ "${1:-}" = "--selftest" ]; then
-  here=$(cd "$(dirname "$0")" && pwd); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; rc=0
-  validate "$here/guest/interim.vars" && echo "selftest ok: the real interim vars are accepted" || { echo "SELFTEST FAIL: interim.vars refused"; rc=1; }
-  validate "$here/guest/target.vars"  && echo "selftest ok: the real target vars are accepted"  || { echo "SELFTEST FAIL: target.vars refused"; rc=1; }
+  here=${CG_HERE:-$(cd "$(dirname "$0")" && pwd)}; t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; rc=0
+  ok() { echo "selftest ok: $1"; }; bad() { echo "SELFTEST FAIL: $1"; rc=1; }
+  # expect_refusal <label> <expected message> <vars file>: it must be refused (non-zero) AND with exactly that message
+  expect_refusal() {
+    if validate "$3" 2> "$t/err"; then bad "$1: accepted, must be refused"
+    elif grep -qF -- "$2" "$t/err"; then ok "$1: refused with '$2'"
+    else bad "$1: refused, but not with '$2' (got: $(head -c 160 "$t/err"))"; fi
+  }
+  validate "$here/guest/interim.vars" && ok "the real interim vars are accepted" || bad "interim.vars refused"
+  validate "$here/guest/target.vars"  && ok "the real target vars are accepted"  || bad "target.vars refused"
   sed 's/^GUEST_CPUUNITS=.*/GUEST_CPUUNITS=50/' "$here/guest/interim.vars" > "$t/units"
-  validate "$t/units" 2> "$t/err" && { echo "SELFTEST FAIL: cpuunits 50 accepted without a reason"; rc=1; } || { grep -q 'standing rule is 20' "$t/err" && echo "selftest ok: cpuunits 50 refused with the rule named"; }
-  ( export GUEST_CPUUNITS_OVERRIDE_REASON="selftest"; validate "$t/units" ) && echo "selftest ok: cpuunits 50 accepted with a named reason" || { echo "SELFTEST FAIL: override refused"; rc=1; }
+  expect_refusal "cpuunits 50" "$MSG_UNITS" "$t/units"
+  ( export GUEST_CPUUNITS_OVERRIDE_REASON="selftest"; validate "$t/units" ) && ok "cpuunits 50 accepted with a named reason" || bad "the override was refused"
   grep -v '^GUEST_CPULIMIT=' "$here/guest/interim.vars" > "$t/nolimit"
-  validate "$t/nolimit" 2> "$t/err" && { echo "SELFTEST FAIL: a missing cpulimit was accepted"; rc=1; } || { grep -q 'GUEST_CPULIMIT is not declared' "$t/err" && echo "selftest ok: a missing cpulimit is refused"; }
+  expect_refusal "missing cpulimit" "GUEST_CPULIMIT $MSG_MISSING" "$t/nolimit"
+  # meta-control: the selftest must go RED when a refusal text changes (mutate a copy of this script and run its selftest)
+  if [ -z "${CG_NO_META:-}" ]; then
+    for m in 's/the standing rule is 20 (set/the standing rule is 21 (set/' 's/is not declared in/was not provided in/'; do
+      sed "$m" "$0" > "$t/mutant.sh"
+      if CG_NO_META=1 CG_HERE="$here" bash "$t/mutant.sh" --selftest > "$t/mut.out" 2>&1; then bad "the selftest stayed GREEN with the refusal text mutated ($m)"
+      else ok "the selftest went RED when the refusal text was mutated ($m)"; fi
+    done
+  fi
   exit $rc
 fi
 
