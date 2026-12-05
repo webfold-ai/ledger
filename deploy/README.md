@@ -11,14 +11,18 @@ It is Webfold's own: no `tc-` (Tas Cloud) service, data, key or network is invol
   `deploy/` directory itself lives on the default branch.
 * `deploy/Dockerfile`: `golang:1.25-alpine` (digest-pinned) builder with the upstream Earthfile's ldflags (`cmd.Version`, `cmd.BuildDate`,
   `cmd.Commit`) -> static binary -> `alpine:3.22` (digest-pinned) runtime, uid 10001. The binary reports `Version: v2.4.12 Commit: f43a7078...`.
-* **Delivery limit.** There is no registry. The image reaches each guest by `docker save | gzip | docker load`, so each guest holds a loaded
-  **image ID** (the image *config* digest, which every docker store shows the same; the box's containerd-backed store reports a different manifest-list value as `.Id`), not a registry digest. The compose file pins that **image ID** (`image: sha256:<id>`); it is never called a digest. A registry
-  (follow-up) is what turns the ID into a portable digest. Record the built commit and the loaded ID per guest (the build output prints both).
+* **Delivery limit.** There is no registry. The image reaches each guest by `docker save | gzip | docker load`, so each guest holds a loaded copy
+  identified by its **image config digest**, not by a registry digest. The compose file pins that config digest (`image: sha256:<config digest>`).
+  A registry (follow-up) is what turns it into a portable digest. Record the built commit and the config digest per guest (the build output prints both).
+* **Image identity rule.** Pin and compare the **config digest**, and call it that: never "the image ID". The build box uses containerd's image store,
+  where `docker image inspect .Id` reports the *manifest-list* digest (`sha256:2191c857...` for this build); a classic store reports a different `.Id`
+  after `docker load` (`sha256:5bc240ae...`). The config digest `sha256:5bc240aee166a43b1ade35fa182d50df079e2b75d560ad3906ab65196fc6210d`
+  (from `docker save <tag> | tar -xO manifest.json`, the `Config` blob name) is identical on both, and is what `build.sh` prints and the compose file pins.
 
 **Provenance is a decision.** We deliberately build the 2.4.x **tag** to match the Formance Ledger 2.4.12 the box dev stack already runs. Moving to
 this fork's default branch (the 3.x line) is a decision with a data migration, not a pull. Proof of what is deployed is the binary's own report:
-`Version: v2.4.12  Commit: f43a7078e7e1b9f6a354307ef994431593bf57e0` (and `/_info` after bring-up); the loaded image ID
-(`sha256:5bc240aee166a43b1ade35fa182d50df079e2b75d560ad3906ab65196fc6210d` for this build) is an ID and never a digest.
+`Version: v2.4.12  Commit: f43a7078e7e1b9f6a354307ef994431593bf57e0` (and `/_info` after bring-up); the image config digest
+(`sha256:5bc240aee166a43b1ade35fa182d50df079e2b75d560ad3906ab65196fc6210d` for this build) is a config digest, not a registry digest (and not "the image ID").
 
 ## Source of truth and parity (zero drift)
 
@@ -54,6 +58,20 @@ the edge: a production prerequisite and a named follow-up) while `PROXY_PUBLISH`
 *internal cleartext gap, closes with the 747 move*. The proxy forwards `Authorization` upstream by design: whoever holds the token can use every
 ledger operation (read, write, create ledgers); there is no per-consumer scoping.
 
+## Who runs as which uid (and the matching slot modes)
+
+Read from the running containers (`docker exec <c> id`) and the image config, not guessed. A slot or rendered file must be readable by exactly its consumer.
+
+| service | uid in its container | files it reads | mode / owner of those files |
+|---|---|---|---|
+| `render` (one-shot) | 0 | slots `postgres.pass`, `proxy.token` | 0600 root (slots on the host) |
+| `postgres` | entrypoint starts as 0 and drops to its own user | `postgres.pass` (via `POSTGRES_PASSWORD_FILE`) | 0600 root (read by the root entrypoint) |
+| `ledger`, `worker` | **10001** (the image's `USER`) | `/rendered/postgres-uri` | **0400 uid 10001** (written by `render`) |
+| `proxy` (nginx) | 0 (master) | `/rendered/proxy.conf` | 0600 root |
+
+A non-root consumer cannot read a 0600 root file: the first bring-up mounted the 0600 root `postgres.pass` into the ledger, which got an empty password
+(`password authentication failed for user ledger`). The fix is the 0400 uid-10001 `postgres-uri`. If an image's user changes, re-own the rendered file for it.
+
 ## Secrets handling
 
 Slots (`postgres.pass`, `proxy.token`) are minted by `init-slots.sh` (0600, no value printed). The `render` service writes (with `umask 077`, by 0600
@@ -65,8 +83,8 @@ failed exactly that way (empty password, `password authentication failed`) and i
 ## Bring-up
 
 ```sh
-deploy/build.sh v2.4.12                                   # on a docker host with a checkout of this fork; prints commit, version, image ID
-docker save wf-ledger:v2.4.12 | gzip | ssh <guest> 'gunzip | docker load'      # delivery; record the loaded image ID on the guest
+deploy/build.sh v2.4.12                                   # on a docker host with a checkout of this fork; prints commit, version, image config digest
+docker save wf-ledger:v2.4.12 | gzip | ssh <guest> 'gunzip | docker load'      # delivery; record the loaded config digest on the guest (see the identity rule)
 deploy/create-guest.sh deploy/guest/interim.vars          # on the Proxmox host; then install docker + the compose plugin in the guest
 deploy/init-slots.sh deploy/envs/staging.vars             # on the guest
 docker compose --env-file envs/staging.vars -f compose.yaml up -d

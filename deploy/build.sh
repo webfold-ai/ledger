@@ -3,7 +3,7 @@
 # fork on a docker host (not a workstation). The release tag is NOT an ancestor of the fork's default branch (the default branch is on
 # the 3.x line), so the source is taken with `git archive <ref>`, never from the working tree; this file and the Dockerfile come from
 # the deploy/ directory of whatever branch is checked out.
-# usage: deploy/build.sh [ref]       prints the built commit sha, the version the binary reports, and the image ID
+# usage: deploy/build.sh [ref]       prints the built commit sha, the version the binary reports, and the image config digest
 set -euo pipefail
 ref=${1:-v2.4.12}
 root=$(git rev-parse --show-toplevel)
@@ -15,4 +15,4 @@ git -C "$root" archive "$sha" | tar -x -C "$tmp"
 docker build -f "$root/deploy/Dockerfile" --build-arg LEDGER_VERSION="$ref" --build-arg LEDGER_COMMIT="$sha" -t "wf-ledger:$ref" "$tmp"
 echo "built fork commit: $sha ($ref)"
 echo "binary reports: $(docker run --rm --entrypoint /usr/bin/ledger "wf-ledger:$ref" version 2>&1 | tr '\n' ' ')"
-echo "image ID (the image CONFIG digest: identical in every docker store; pin this): sha256:$(docker save "wf-ledger:$ref" | tar -xO manifest.json | sed -n 's/.*"Config":"blobs\/sha256\/\([0-9a-f]*\)".*/\1/p')   (an image ID, not a registry digest; 'docker image inspect .Id' is the manifest-list digest on a containerd-backed store and differs)"
+echo "image config digest (pin and compare THIS; not the .Id of the local store): sha256:$(docker save "wf-ledger:$ref" | tar -xO manifest.json | sed -n 's/.*"Config":"blobs\/sha256\/\([0-9a-f]*\)".*/\1/p')   (an image ID, not a registry digest; 'docker image inspect .Id' is the manifest-list digest on a containerd-backed store and differs)"

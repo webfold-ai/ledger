@@ -3,8 +3,8 @@
 # difference. Source of truth = docker compose (k8s is not a target today). INTERIM - moves to VLAN 747: the guest's network is a
 # Proxmox setting (guest/*.vars NET0), never part of this file. No data path to any tc- (Tas Cloud) service.
 # Third-party images are pinned by registry index DIGEST. The ledger image is BUILT from this fork (deploy/Dockerfile, deploy/build.sh)
-# and delivered by `docker save | gzip | docker load` (no registry exists): it is pinned by its loaded IMAGE ID, which is NOT a registry
-# digest and is never called one; a registry (follow-up) is what turns the ID into a portable digest.
+# and delivered by `docker save | gzip | docker load` (no registry exists): it is pinned by its image CONFIG DIGEST (identical in every docker store), which is NOT a registry
+# digest and is never called one or "the image ID"; a registry (follow-up) is what turns it into a portable digest.
 # Secrets are never in this file or in a vars file: the slot FILES under ${SECRETS_DIR} (minted by init-slots.sh).
 name: wf-ledger
 
